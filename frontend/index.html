@@ -1,0 +1,68 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Twiggy Genie - Food Ordering Assistant</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <div class="app">
+        <aside class="sidebar">
+            <h2>🍃 Twiggy Genie</h2>
+            <p class="subtitle">Your personal food assistant</p>
+
+            <button id="new-chat">+ New Chat</button>
+
+            <div class="sidebar-info">
+                <h3>Quick suggestions</h3>
+                <button class="suggestion">Find restaurants</button>
+                <button class="suggestion">Show vegetarian food</button>
+                <button class="suggestion">View my cart</button>
+            </div>
+
+            <div class="sidebar-footer">
+                AI-powered food ordering
+            </div>
+        </aside>
+
+        <main class="chat-section">
+            <header class="topbar">
+                <div>
+                    <h2>Twiggy Genie</h2>
+                    <p>Your food ordering companion</p>
+                </div>
+                <span class="status">● Online</span>
+            </header>
+
+            <section class="chat-messages" id="chat-messages">
+                <div class="message bot">
+                    <div class="avatar">🍃</div>
+                    <div class="message-content">
+                        <strong>Twiggy Genie</strong>
+                        <p>Hello! Welcome to Twiggy Genie.</p>
+                        <p>I can help you discover restaurants, explore menus and order food.</p>
+                        <p>What would you like to eat today?</p>
+                    </div>
+                </div>
+            </section>
+
+            <div class="chat-input-area">
+                <input
+                    type="text"
+                    id="user-input"
+                    placeholder="Ask me to find food or restaurants..."
+                    autocomplete="off"
+                >
+                <button id="send-button">Send ➤</button>
+            </div>
+
+            <p class="disclaimer">Twiggy Genie • AI Food Ordering Assistant</p>
+        </main>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>

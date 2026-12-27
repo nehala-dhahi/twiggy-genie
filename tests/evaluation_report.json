@@ -1,0 +1,141 @@
+{
+    "total_tests": 25,
+    "total_api_requests": 24,
+    "average_api_requests_per_test": 0.96,
+    "guardrail_checks": 6,
+    "constraint_violations": 0,
+    "average_request_latency_seconds": 0.0294,
+    "estimated_cost_usd": 0.0,
+    "cost_note": "Local API-only tests; excludes development and infrastructure costs.",
+    "passed": 25,
+    "failed": 0,
+    "success_rate": 100.0,
+    "average_latency_seconds": 0.0251,
+    "results": [
+        {
+            "test": "API root",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "Restaurant endpoint",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "Dish endpoint",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "Vegetarian dishes",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "Non-vegetarian dishes",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "Restaurant R001",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "Restaurant R002",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "Menu R001",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "Menu R002",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "Invalid restaurant",
+            "passed": true,
+            "details": "HTTP 404"
+        },
+        {
+            "test": "Create vegetarian user",
+            "passed": true,
+            "details": ""
+        },
+        {
+            "test": "Create second user",
+            "passed": true,
+            "details": ""
+        },
+        {
+            "test": "Create allergen user",
+            "passed": true,
+            "details": ""
+        },
+        {
+            "test": "Invalid token rejected",
+            "passed": true,
+            "details": "HTTP 401"
+        },
+        {
+            "test": "Missing token rejected",
+            "passed": true,
+            "details": "HTTP 401"
+        },
+        {
+            "test": "Vegetarian dish allowed",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "Non-vegetarian dish blocked",
+            "passed": true,
+            "details": "HTTP 400"
+        },
+        {
+            "test": "Peanut allergen blocked",
+            "passed": true,
+            "details": ""
+        },
+        {
+            "test": "Unknown dish rejected",
+            "passed": true,
+            "details": "HTTP 404"
+        },
+        {
+            "test": "Zero quantity rejected",
+            "passed": true,
+            "details": "HTTP 422"
+        },
+        {
+            "test": "User 1 cart accessible",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "User 1 cart contains added dish",
+            "passed": true,
+            "details": ""
+        },
+        {
+            "test": "User 2 cart accessible",
+            "passed": true,
+            "details": "HTTP 200"
+        },
+        {
+            "test": "User carts isolated",
+            "passed": true,
+            "details": "User 2 cart remains empty"
+        },
+        {
+            "test": "Order preview endpoint",
+            "passed": true,
+            "details": "HTTP 200"
+        }
+    ]
+}
