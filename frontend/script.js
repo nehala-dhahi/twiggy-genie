@@ -5,7 +5,7 @@ const sendButton = document.getElementById("send-button");
 const newChatButton = document.getElementById("new-chat");
 const suggestions = document.querySelectorAll(".suggestion");
 
-const API_URL = "http://127.0.0.1:8000";
+const API_URL = "https://twiggy-genie-api.onrender.com";
 
 let selectedCity = "Bengaluru";
 let selectedRestaurant = null;
