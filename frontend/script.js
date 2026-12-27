@@ -12,7 +12,6 @@ const newChatButton = document.getElementById("new-chat");
 const suggestions = document.querySelectorAll(".suggestion");
 
 const API_URL = "https://twiggy-genie-0het.onrender.com";
-
 const DEFAULT_BUDGET = 500;
 
 let selectedCity = "Bengaluru";
@@ -21,7 +20,7 @@ let userToken = null;
 let allDishes = [];
 
 let pendingConfirmationId = null;
-let pendingApprovalRequired = false;
+let pendingOverBudgetConfirmation = false;
 
 // -------------------------------
 // CHAT MESSAGE
@@ -78,7 +77,7 @@ async function apiRequest(
             throw new Error("Your session is not ready. Please wait or refresh.");
         }
 
-        headers["authorization"] = `Bearer ${userToken}`;
+        headers.Authorization = `Bearer ${userToken}`;
     }
 
     let response;
@@ -91,8 +90,9 @@ async function apiRequest(
         });
     } catch (error) {
         console.error("Network error:", error);
+
         throw new Error(
-            "Could not connect to the API. Check the backend deployment and CORS settings."
+            "Could not connect to the backend. Please check your internet connection or backend deployment."
         );
     }
 
@@ -108,6 +108,10 @@ async function apiRequest(
 
     if (!response.ok) {
         let errorMessage = data.detail || data.error || "API request failed";
+
+        if (typeof errorMessage === "object") {
+            errorMessage = JSON.stringify(errorMessage);
+        }
 
         if (Array.isArray(errorMessage)) {
             errorMessage = errorMessage
@@ -168,10 +172,10 @@ async function createUserToken(silent = false) {
 }
 
 // -------------------------------
-// NORMALIZE DISH DATA
+// NORMALIZE AND SAVE DISHES
 // -------------------------------
 
-function normalizeDish(dish, restaurantId) {
+function normalizeDish(dish, restaurantId = null) {
     return {
         id: dish.dish_id || dish.id,
         name: dish.name || "Unknown dish",
@@ -179,7 +183,8 @@ function normalizeDish(dish, restaurantId) {
         restaurant_id: dish.restaurant_id || restaurantId,
         food_type: dish.food_type || dish.veg_type || "unknown",
         allergens: dish.allergens || [],
-        spice: dish.spice ?? dish.spice_level ?? 0
+        spice: dish.spice ?? dish.spice_level ?? 0,
+        jain_friendly: dish.jain_friendly ?? false
     };
 }
 
@@ -203,59 +208,52 @@ function saveDishes(dishes, restaurantId = null) {
     });
 }
 
+// Fetch all dishes when the user enters a dish ID directly.
+
+async function loadAllDishes() {
+    const data = await apiRequest("/dishes");
+
+    saveDishes(data.dishes || []);
+
+    return allDishes;
+}
+
 // -------------------------------
 // SEARCH RESTAURANTS
 // -------------------------------
 
-async function searchRestaurants(city) {
+async function searchRestaurants(city = selectedCity) {
     try {
-        if (!userToken) {
-            addMessage("Please wait while your session is created.", "bot");
-            return;
-        }
-
         const data = await apiRequest(
-            "/api/restaurants",
-            "GET",
-            null,
-            true
+            `/restaurants?city=${encodeURIComponent(city)}`
         );
 
         const restaurants = data.restaurants || [];
 
         if (!restaurants.length) {
-            addMessage(
-                data.message || `No restaurants found for ${city}.`,
-                "bot"
-            );
+            addMessage(`No restaurants found in ${city}.`, "bot");
             return;
         }
 
-        let result = `Restaurants available for ${city}:\n\n`;
+        let result = `Restaurants available in ${city}:\n\n`;
 
-        restaurants.slice(0, 15).forEach((restaurant, index) => {
-            const restaurantId = restaurant.restaurant_id;
-
-            saveDishes(restaurant.dishes || [], restaurantId);
-
+        restaurants.slice(0, 20).forEach((restaurant, index) => {
             result += `${index + 1}. ${restaurant.name}\n`;
-            result += `ID: ${restaurantId}\n`;
-            result += `Cuisine: ${(restaurant.cuisines || []).join(", ") || "Not specified"}\n`;
-            result += `Rating: ${restaurant.rating ?? "Not available"}\n`;
-            result += `Delivery: ${restaurant.eta_min ?? "See menu"} minutes\n\n`;
+            result += `Restaurant ID: ${restaurant.id}\n`;
+            result += `Cuisine: ${restaurant.cuisine || "Not specified"}\n\n`;
         });
-
-        if (data.hidden_count) {
-            result += `${data.hidden_count} additional restaurants were hidden by the search filters.\n\n`;
-        }
 
         result += "Send a restaurant ID, such as R001, to see its menu.";
 
         addMessage(result, "bot");
 
     } catch (error) {
-        console.error(error);
-        addMessage(`Restaurant search failed: ${error.message}`, "bot");
+        console.error("Restaurant search:", error);
+
+        addMessage(
+            `Restaurant search failed: ${error.message}`,
+            "bot"
+        );
     }
 }
 
@@ -266,13 +264,10 @@ async function searchRestaurants(city) {
 async function showMenu(restaurantId) {
     try {
         const data = await apiRequest(
-            `/api/restaurants/${encodeURIComponent(restaurantId)}/menu`,
-            "GET",
-            null,
-            true
+            `/restaurants/${encodeURIComponent(restaurantId)}/menu`
         );
 
-        const menu = data.dishes || data.menu || [];
+        const menu = data.menu || [];
 
         if (!menu.length) {
             addMessage("No dishes available in this restaurant.", "bot");
@@ -304,54 +299,54 @@ async function showMenu(restaurantId) {
 // SEARCH DISHES
 // -------------------------------
 
-async function searchDishes(city, vegOnly = false) {
+async function searchDishes(city = selectedCity, vegOnly = false) {
     try {
-        const data = await apiRequest(
-            `/api/restaurants${vegOnly ? "?veg=true" : ""}`,
-            "GET",
-            null,
-            true
+        // Get restaurants in the selected city.
+        const restaurantData = await apiRequest(
+            `/restaurants?city=${encodeURIComponent(city)}`
         );
 
-        const restaurants = data.restaurants || [];
+        const restaurants = restaurantData.restaurants || [];
 
-        let dishes = [];
-
-        restaurants.forEach(restaurant => {
-            const restaurantId = restaurant.restaurant_id;
-
-            const restaurantDishes = restaurant.dishes || [];
-
-            saveDishes(restaurantDishes, restaurantId);
-
-            restaurantDishes.forEach(dish => {
-                dishes.push(normalizeDish(dish, restaurantId));
-            });
-        });
-
-        if (vegOnly) {
-            dishes = dishes.filter(dish =>
-                ["veg", "vegetarian"].includes(
-                    String(dish.food_type).toLowerCase()
-                )
-            );
+        if (!restaurants.length) {
+            addMessage(`No restaurants found in ${city}.`, "bot");
+            return;
         }
 
-        if (!dishes.length) {
+        const restaurantIds = new Set(
+            restaurants.map(restaurant => restaurant.id)
+        );
+
+        // Fetch dishes from the correct endpoint.
+        const path = vegOnly
+            ? "/dishes?veg_type=veg"
+            : "/dishes";
+
+        const data = await apiRequest(path);
+
+        const cityDishes = (data.dishes || []).filter(
+            dish => restaurantIds.has(dish.restaurant_id)
+        );
+
+        saveDishes(cityDishes);
+
+        if (!cityDishes.length) {
             addMessage(
-                `No ${vegOnly ? "vegetarian " : ""}dishes found for ${city}.`,
+                `No ${vegOnly ? "vegetarian " : ""}dishes found in ${city}.`,
                 "bot"
             );
             return;
         }
 
         let result =
-            `Found ${dishes.length} ${vegOnly ? "vegetarian " : ""}dishes:\n\n`;
+            `Found ${cityDishes.length} ${vegOnly ? "vegetarian " : ""}dishes in ${city}:\n\n`;
 
-        dishes.slice(0, 20).forEach((dish, index) => {
-            result += `${index + 1}. ${dish.name}\n`;
-            result += `Price: ₹${dish.price}\n`;
-            result += `Dish ID: ${dish.id}\n\n`;
+        cityDishes.slice(0, 30).forEach((dish, index) => {
+            const normalized = normalizeDish(dish);
+
+            result += `${index + 1}. ${normalized.name}\n`;
+            result += `Price: ₹${normalized.price}\n`;
+            result += `Dish ID: ${normalized.id}\n\n`;
         });
 
         result += "Type Add followed by a dish ID to add it to your cart.";
@@ -367,40 +362,51 @@ async function searchDishes(city, vegOnly = false) {
 // ADD TO CART
 // -------------------------------
 
-async function addToCart(dishId, quantity) {
+async function addToCart(dishId, quantity = 1) {
     try {
         if (!Number.isSafeInteger(quantity) || quantity < 1) {
             throw new Error("Please enter a valid quantity.");
         }
 
-        const dish = allDishes.find(item =>
-            String(item.id).toUpperCase() === dishId.toUpperCase()
+        dishId = dishId.toUpperCase();
+
+        // Make sure the dish is available locally.
+        let dish = allDishes.find(
+            item => String(item.id).toUpperCase() === dishId
         );
 
         if (!dish) {
+            await loadAllDishes();
+
+            dish = allDishes.find(
+                item => String(item.id).toUpperCase() === dishId
+            );
+        }
+
+        if (!dish) {
             addMessage(
-                `Dish ${dishId} was not found. Please search restaurants and open a menu first.`,
+                `Dish ${dishId} was not found. Please check the dish ID.`,
                 "bot"
             );
             return;
         }
 
         const data = await apiRequest(
-            "/api/cart",
+            "/cart/add",
             "POST",
             {
-                dish_id: dishId.toUpperCase(),
-                quantity: quantity,
-                replace_cart: false
+                dish_id: dishId,
+                quantity: quantity
             },
             true
         );
 
+        // A changed cart needs a fresh order preview.
         pendingConfirmationId = null;
-        pendingApprovalRequired = false;
+        pendingOverBudgetConfirmation = false;
 
         addMessage(
-            `${dish.name} added to your cart!\nQuantity: ${quantity}\n\nCart total: ₹${data.total ?? data.subtotal ?? "Updated"}\n${data.restaurant || ""}`,
+            `${dish.name} added to your cart!\nQuantity added: ${quantity}\n\n${data.message}`,
             "bot"
         );
 
@@ -416,43 +422,61 @@ async function addToCart(dishId, quantity) {
 async function viewCart() {
     try {
         const data = await apiRequest(
-            "/api/cart",
+            "/cart",
             "GET",
             null,
             true
         );
 
-        const cart = data.cart || data;
-        const items = cart.items || [];
+        const cart = data.cart || [];
 
-        if (!items.length) {
-            addMessage("Your cart is empty. Add some dishes first!", "bot");
+        if (!cart.length) {
+            addMessage(
+                "Your cart is empty. Add some dishes first!",
+                "bot"
+            );
             return;
         }
 
+        // Ensure dish prices and names are available.
+        await loadAllDishes();
+
+        let total = 0;
         let result = "Your shopping cart:\n\n";
 
-        items.forEach((item, index) => {
-            const price = Number(item.price || 0);
-            const quantity = Number(item.quantity || 0);
-            const subtotal = Number(
-                item.subtotal ?? price * quantity
+        cart.forEach((item, index) => {
+            const dish = allDishes.find(
+                d => d.id === item.dish_id
             );
 
-            result += `${index + 1}. ${item.name || item.dish_id}\n`;
+            if (!dish) {
+                result += `${index + 1}. ${item.dish_id}\n`;
+                result += `Quantity: ${item.quantity}\n`;
+                result += "Dish details unavailable.\n\n";
+                return;
+            }
+
+            const quantity = Number(item.quantity);
+            const price = Number(dish.price);
+            const subtotal = price * quantity;
+
+            total += subtotal;
+
+            result += `${index + 1}. ${dish.name}\n`;
+            result += `Dish ID: ${dish.id}\n`;
             result += `Quantity: ${quantity}\n`;
             result += `Price: ₹${price}\n`;
             result += `Subtotal: ₹${subtotal}\n\n`;
         });
 
-        result += `Subtotal: ₹${cart.subtotal ?? 0}\n`;
-        result += `Delivery fee: ₹${cart.delivery_fee ?? 0}\n`;
-        result += `Total: ₹${cart.total ?? 0}\n`;
-        result += `Budget: ₹${cart.budget ?? DEFAULT_BUDGET}`;
+        result += `Cart total: ₹${total}\n`;
+        result += `Budget reference: ₹${DEFAULT_BUDGET}\n\n`;
 
-        if (cart.over_budget) {
-            result += "\nYour cart is over budget.";
+        if (total > DEFAULT_BUDGET) {
+            result += "Your cart exceeds the demo budget.\n";
         }
+
+        result += "\nType Preview my order to continue.";
 
         addMessage(result, "bot");
 
@@ -465,66 +489,64 @@ async function viewCart() {
 // PREVIEW ORDER
 // -------------------------------
 
-async function previewOrder() {
+async function previewOrder(confirmOverBudget = false) {
     try {
         pendingConfirmationId = null;
-        pendingApprovalRequired = false;
+        pendingOverBudgetConfirmation = false;
 
         const data = await apiRequest(
-            "/api/orders/preview",
+            "/orders/preview",
             "POST",
             {
-                max_total: DEFAULT_BUDGET
+                confirm_over_budget: confirmOverBudget
             },
             true
         );
+
+        // The backend requires explicit confirmation above ₹2,000.
+        if (data.confirmation_required) {
+            pendingOverBudgetConfirmation = true;
+
+            addMessage(
+                `Your order total is ₹${data.total}.\n\n${data.message}\n\nIf you want to continue, type YES. Otherwise type NO.`,
+                "bot"
+            );
+
+            return;
+        }
 
         if (!data.confirmation_id) {
             throw new Error("The API did not return a confirmation ID.");
         }
 
         pendingConfirmationId = data.confirmation_id;
-        pendingApprovalRequired = Boolean(data.approval_required);
 
-        const cart = data.cart || {};
-        const items = cart.items || [];
-        const receipt = data.receipt || {};
+        const items = data.cart || [];
 
         let result = "Your order preview is ready!\n\n";
 
         items.forEach((item, index) => {
-            result += `${index + 1}. ${item.name || item.dish_id}\n`;
+            result += `${index + 1}. ${item.name}\n`;
+            result += `Dish ID: ${item.dish_id}\n`;
             result += `Quantity: ${item.quantity}\n`;
-            result += `Price: ₹${item.price ?? 0}\n`;
-            result += `Subtotal: ₹${item.subtotal ?? (item.price || 0) * (item.quantity || 0)}\n\n`;
+            result += `Price: ₹${item.price}\n`;
+            result += `Subtotal: ₹${item.subtotal}\n\n`;
         });
 
-        result += `Subtotal: ₹${cart.subtotal ?? 0}\n`;
-        result += `Delivery fee: ₹${cart.delivery_fee ?? 0}\n`;
-        result += `Total: ₹${cart.total ?? receipt.total ?? 0}\n`;
-        result += `Estimated delivery: ${cart.eta_min ?? receipt.eta_min ?? "Not available"} minutes\n\n`;
+        result += `Total: ₹${data.total}\n`;
+        result += `Confirmation expires in: ${data.expires_in_seconds} seconds\n\n`;
 
-        if (receipt.allergens_unchecked?.length) {
-            result += `Unverified allergens: ${receipt.allergens_unchecked.join(", ")}\n`;
-        }
-
-        if (data.approval_reasons?.length) {
-            result += `Approval reasons:\n${data.approval_reasons.join("\n")}\n\n`;
-        }
-
-        result += `Confirmation ID: ${data.confirmation_id}\n\n`;
-
-        if (pendingApprovalRequired) {
-            result += "This order requires explicit approval.\n";
-        }
-
-        result += "Type YES to approve and continue, or NO to cancel.";
+        result += "Type YES to place your order, or NO to cancel.";
 
         addMessage(result, "bot");
 
     } catch (error) {
         pendingConfirmationId = null;
-        addMessage(`Unable to preview order: ${error.message}`, "bot");
+
+        addMessage(
+            `Unable to preview order: ${error.message}`,
+            "bot"
+        );
     }
 }
 
@@ -544,18 +566,8 @@ async function placeOrder() {
 
         const confirmationId = pendingConfirmationId;
 
-        // Explicitly approve if the preview requires it.
-        if (pendingApprovalRequired) {
-            await apiRequest(
-                `/api/approvals/${encodeURIComponent(confirmationId)}`,
-                "POST",
-                {},
-                true
-            );
-        }
-
         const data = await apiRequest(
-            "/api/orders",
+            "/orders/place",
             "POST",
             {
                 confirmation_id: confirmationId
@@ -564,16 +576,18 @@ async function placeOrder() {
         );
 
         pendingConfirmationId = null;
-        pendingApprovalRequired = false;
+        pendingOverBudgetConfirmation = false;
 
         addMessage(
-            `Your order has been placed successfully!\n\nOrder ID: ${data.order_id}\nRestaurant: ${data.restaurant || "Not available"}\nTotal: ₹${data.total ?? "Not available"}\nStatus: ${data.status}\nEstimated delivery: ${data.eta_min ?? "Not available"} minutes\n\nThank you for ordering with Twiggy Genie!`,
+            `Your order has been placed successfully!\n\nOrder ID: ${data.order_id}\nTotal: ₹${data.total}\nStatus: ${data.status}\n\nYou can track your order by typing:\nTrack ${data.order_id}\n\nThank you for ordering with Twiggy Genie!`,
             "bot"
         );
 
     } catch (error) {
+        pendingConfirmationId = null;
+
         addMessage(
-            `Order placement failed: ${error.message}\n\nIf approval or confirmation expired, please preview your order again.`,
+            `Order placement failed: ${error.message}\n\nPlease preview your order again if the confirmation expired or your cart changed.`,
             "bot"
         );
     }
@@ -586,32 +600,45 @@ async function placeOrder() {
 async function trackOrder(orderId) {
     try {
         const data = await apiRequest(
-            `/api/orders/${encodeURIComponent(orderId)}`,
+            `/orders/${encodeURIComponent(orderId)}/track`,
             "GET",
             null,
             true
         );
 
-        let result = "Order tracking details:\n\n";
-
-        result += `Order ID: ${data.order_id}\n`;
-        result += `Status: ${data.status}\n`;
-        result += `Restaurant: ${data.restaurant || "Not available"}\n`;
-        result += `Total: ₹${data.total ?? "Not available"}\n`;
-        result += `Estimated delivery: ${data.eta_min ?? "Not available"} minutes\n`;
-
-        if (data.timeline?.length) {
-            result += "\nOrder timeline:\n";
-
-            data.timeline.forEach(event => {
-                result += `${JSON.stringify(event)}\n`;
-            });
-        }
-
-        addMessage(result, "bot");
+        addMessage(
+            `Order tracking details:\n\nOrder ID: ${data.order_id}\nStatus: ${data.status}\n\nYou can type "Simulate ${data.order_id}" to move the demo order to its next status.`,
+            "bot"
+        );
 
     } catch (error) {
         addMessage(`Tracking failed: ${error.message}`, "bot");
+    }
+}
+
+// -------------------------------
+// SIMULATE ORDER PROGRESS
+// -------------------------------
+
+async function simulateOrder(orderId) {
+    try {
+        const data = await apiRequest(
+            `/orders/${encodeURIComponent(orderId)}/simulate`,
+            "POST",
+            null,
+            true
+        );
+
+        addMessage(
+            `Order status updated!\n\nOrder ID: ${data.order_id}\nNew status: ${data.status}`,
+            "bot"
+        );
+
+    } catch (error) {
+        addMessage(
+            `Unable to update order status: ${error.message}`,
+            "bot"
+        );
     }
 }
 
@@ -622,14 +649,14 @@ async function trackOrder(orderId) {
 async function cancelOrder(orderId) {
     try {
         const data = await apiRequest(
-            `/api/orders/${encodeURIComponent(orderId)}/cancel`,
+            `/orders/${encodeURIComponent(orderId)}/cancel`,
             "POST",
-            {},
+            null,
             true
         );
 
         addMessage(
-            `Order cancellation result:\n\nOrder ID: ${data.order_id ?? orderId}\nStatus: ${data.status ?? "Request completed"}\n${data.message || ""}`,
+            `Order cancellation result:\n\nOrder ID: ${data.order_id}\nStatus: ${data.status}\n${data.message || ""}`,
             "bot"
         );
 
@@ -673,16 +700,19 @@ async function getBotResponse(message) {
 
     // Cancel a pending confirmation.
     if (["no", "nope", "cancel"].includes(text)) {
-        if (pendingConfirmationId) {
+        if (pendingConfirmationId || pendingOverBudgetConfirmation) {
             pendingConfirmationId = null;
-            pendingApprovalRequired = false;
+            pendingOverBudgetConfirmation = false;
 
             addMessage(
                 "Order confirmation cancelled. Your cart has not been cleared.",
                 "bot"
             );
         } else {
-            addMessage("There is no pending order confirmation.", "bot");
+            addMessage(
+                "There is no pending order confirmation.",
+                "bot"
+            );
         }
 
         return;
@@ -698,6 +728,16 @@ async function getBotResponse(message) {
         return;
     }
 
+    // Simulate order progress.
+    const simulateMatch = text.match(
+        /\bsimulate\s+(ORD-[A-Z0-9-]+|\d+)\b/i
+    );
+
+    if (simulateMatch) {
+        await simulateOrder(simulateMatch[1].toUpperCase());
+        return;
+    }
+
     // Cancel a specific order.
     const cancelMatch = text.match(
         /\bcancel\s+(ORD-[A-Z0-9-]+|\d+)\b/i
@@ -708,10 +748,17 @@ async function getBotResponse(message) {
         return;
     }
 
-    // Confirm or approve an order.
+    // Confirm or approve.
     if (
         ["yes", "yes place my order", "confirm", "confirm order", "approve"].includes(text)
     ) {
+        // First YES for an order above ₹2,000.
+        if (pendingOverBudgetConfirmation) {
+            await previewOrder(true);
+            return;
+        }
+
+        // YES after receiving the actual confirmation ID.
         if (pendingConfirmationId) {
             await placeOrder();
         } else {
@@ -735,8 +782,17 @@ async function getBotResponse(message) {
         if (!tokenCreated) return;
 
         allDishes = [];
+        selectedRestaurant = null;
         pendingConfirmationId = null;
-        pendingApprovalRequired = false;
+        pendingOverBudgetConfirmation = false;
+
+        addMessage(
+            `Your demo session is now set to ${selectedCity}. This is a new session, so the previous session's cart is not transferred.`,
+            "bot"
+        );
+
+        await searchRestaurants(selectedCity);
+        return;
     }
 
     // Add dish.
@@ -774,12 +830,7 @@ async function getBotResponse(message) {
 
     // Search restaurants.
     if (/restauran|restuar|resturant/.test(text)) {
-        if (detectedCity || text.includes(selectedCity.toLowerCase())) {
-            await searchRestaurants(selectedCity);
-        } else {
-            await searchRestaurants(selectedCity);
-        }
-
+        await searchRestaurants(selectedCity);
         return;
     }
 
@@ -789,7 +840,7 @@ async function getBotResponse(message) {
         return;
     }
 
-    // Vegetarian food.
+    // Vegetarian dishes.
     if (
         text.includes("vegetarian") ||
         text.includes("veg food") ||
@@ -828,7 +879,7 @@ async function getBotResponse(message) {
     // Greeting.
     if (["hi", "hello", "hey"].includes(text)) {
         addMessage(
-            "Hello! Welcome to Twiggy Genie.\n\nYou can find restaurants, explore menus, add dishes to your cart and place orders.",
+            "Hello! Welcome to Twiggy Genie.\n\nYou can:\n\nFind restaurants\nExplore restaurant menus\nSearch vegetarian dishes\nAdd dishes to your cart\nPreview and place orders\nTrack and simulate orders\nCancel eligible orders",
             "bot"
         );
         return;
@@ -836,7 +887,7 @@ async function getBotResponse(message) {
 
     // Help.
     addMessage(
-        "Here are some commands you can try:\n\nFind restaurants in Bengaluru\nShow vegetarian food\nShow all dishes\nR001\nAdd D0001 quantity 2\nView my cart\nPreview my order\nYES\nTrack 123\nCancel 123",
+        "Here are some commands you can try:\n\nFind restaurants in Bengaluru\nShow vegetarian food\nShow all dishes\nR001\nAdd D0001 quantity 2\nView my cart\nPreview my order\nYES\nTrack ORD-12345678\nSimulate ORD-12345678\nCancel ORD-12345678",
         "bot"
     );
 }
@@ -859,7 +910,11 @@ async function sendMessage() {
         await getBotResponse(message);
     } catch (error) {
         console.error(error);
-        addMessage(`Something went wrong: ${error.message}`, "bot");
+
+        addMessage(
+            `Something went wrong: ${error.message}`,
+            "bot"
+        );
     } finally {
         sendButton.disabled = false;
         userInput.focus();
@@ -893,25 +948,12 @@ suggestions.forEach(button => {
 // NEW CHAT
 // -------------------------------
 
-newChatButton.addEventListener("click", async () => {
+newChatButton.addEventListener("click", () => {
     chatMessages.innerHTML = "";
 
     selectedRestaurant = null;
     pendingConfirmationId = null;
-    pendingApprovalRequired = false;
-
-    try {
-        if (userToken) {
-            await apiRequest(
-                "/api/chat",
-                "DELETE",
-                null,
-                true
-            );
-        }
-    } catch (error) {
-        console.error("Could not clear server chat history:", error);
-    }
+    pendingOverBudgetConfirmation = false;
 
     addMessage(
         "New chat started! Your existing cart remains saved in this session.",
