@@ -15,6 +15,9 @@ const API_URL = "https://twiggy-genie-0het.onrender.com";
 const DEFAULT_BUDGET = 500;
 
 let selectedCity = "Bengaluru";
+let selectedDiet = "veg";
+let selectedAllergens = [];
+
 let selectedRestaurant = null;
 let userToken = null;
 let allDishes = [];
@@ -129,14 +132,17 @@ async function apiRequest(
 // CREATE DEMO SESSION
 // -------------------------------
 
-async function createUserToken(silent = false) {
+async function createUserToken(silent = false, preferences = {}) {
     try {
+        const diet = preferences.diet ?? selectedDiet;
+        const allergens = preferences.allergens ?? selectedAllergens;
+
         const data = await apiRequest(
             "/api/eval/token",
             "POST",
             {
-                diet: "nonveg",
-                allergens: [],
+                diet: diet,
+                allergens: allergens,
                 city: selectedCity,
                 budget: DEFAULT_BUDGET
             }
@@ -150,7 +156,7 @@ async function createUserToken(silent = false) {
 
         if (!silent) {
             addMessage(
-                `Your demo session is ready!\nCity: ${selectedCity}\nBudget: ₹${DEFAULT_BUDGET}\nYou can now explore restaurants and order food.`,
+                `Your demo session is ready!\nCity: ${selectedCity}\nDiet: ${diet}\nAllergens: ${allergens.length ? allergens.join(", ") : "None"}\nBudget: ₹${DEFAULT_BUDGET}\n\nYou can now explore restaurants and order food.`,
                 "bot"
             );
         }
@@ -169,6 +175,106 @@ async function createUserToken(silent = false) {
 
         return false;
     }
+}
+
+// -------------------------------
+// CHANGE DIET
+// -------------------------------
+
+async function changeDiet(diet) {
+    const allowedDiets = [
+        "veg",
+        "nonveg",
+        "jain",
+        "eggetarian"
+    ];
+
+    if (!allowedDiets.includes(diet)) {
+        addMessage(
+            "Invalid diet. Choose veg, nonveg, jain or eggetarian.",
+            "bot"
+        );
+        return;
+    }
+
+    if (diet === selectedDiet) {
+        addMessage(`Your diet is already set to ${diet}.`, "bot");
+        return;
+    }
+
+    const oldDiet = selectedDiet;
+
+    const tokenCreated = await createUserToken(true, {
+        diet: diet,
+        allergens: selectedAllergens
+    });
+
+    if (!tokenCreated) {
+        addMessage(
+            "Unable to change your diet. Your previous preferences are unchanged.",
+            "bot"
+        );
+        return;
+    }
+
+    selectedDiet = diet;
+
+    allDishes = [];
+    pendingConfirmationId = null;
+    pendingOverBudgetConfirmation = false;
+
+    addMessage(
+        `Your diet has been changed successfully!\n\nSelected diet: ${selectedDiet}\nAllergens: ${selectedAllergens.length ? selectedAllergens.join(", ") : "None"}\n\nA new session has been created. Your previous session's cart is not transferred.`,
+        "bot"
+    );
+}
+
+// -------------------------------
+// CHANGE ALLERGENS
+// -------------------------------
+
+async function changeAllergens(allergens) {
+    const newAllergens = allergens
+        .split(",")
+        .map(item => item.trim().toLowerCase())
+        .filter(item => item.length > 0);
+
+    const uniqueAllergens = [...new Set(newAllergens)];
+
+    const tokenCreated = await createUserToken(true, {
+        diet: selectedDiet,
+        allergens: uniqueAllergens
+    });
+
+    if (!tokenCreated) {
+        addMessage(
+            "Unable to update allergens. Your previous preferences are unchanged.",
+            "bot"
+        );
+        return;
+    }
+
+    selectedAllergens = uniqueAllergens;
+
+    allDishes = [];
+    pendingConfirmationId = null;
+    pendingOverBudgetConfirmation = false;
+
+    addMessage(
+        `Allergen preferences updated successfully!\n\nDiet: ${selectedDiet}\nAllergens: ${selectedAllergens.length ? selectedAllergens.join(", ") : "None"}\n\nA new session has been created. Your previous session's cart is not transferred.`,
+        "bot"
+    );
+}
+
+// -------------------------------
+// SHOW PREFERENCES
+// -------------------------------
+
+function showPreferences() {
+    addMessage(
+        `Your current food preferences:\n\nDiet: ${selectedDiet}\nAllergens: ${selectedAllergens.length ? selectedAllergens.join(", ") : "None"}\nCity: ${selectedCity}\nBudget: ₹${DEFAULT_BUDGET}`,
+        "bot"
+    );
 }
 
 // -------------------------------
@@ -208,7 +314,9 @@ function saveDishes(dishes, restaurantId = null) {
     });
 }
 
-// Fetch all dishes when the user enters a dish ID directly.
+// -------------------------------
+// LOAD ALL DISHES
+// -------------------------------
 
 async function loadAllDishes() {
     const data = await apiRequest("/dishes");
@@ -301,7 +409,6 @@ async function showMenu(restaurantId) {
 
 async function searchDishes(city = selectedCity, vegOnly = false) {
     try {
-        // Get restaurants in the selected city.
         const restaurantData = await apiRequest(
             `/restaurants?city=${encodeURIComponent(city)}`
         );
@@ -317,7 +424,6 @@ async function searchDishes(city = selectedCity, vegOnly = false) {
             restaurants.map(restaurant => restaurant.id)
         );
 
-        // Fetch dishes from the correct endpoint.
         const path = vegOnly
             ? "/dishes?veg_type=veg"
             : "/dishes";
@@ -370,7 +476,6 @@ async function addToCart(dishId, quantity = 1) {
 
         dishId = dishId.toUpperCase();
 
-        // Make sure the dish is available locally.
         let dish = allDishes.find(
             item => String(item.id).toUpperCase() === dishId
         );
@@ -401,12 +506,11 @@ async function addToCart(dishId, quantity = 1) {
             true
         );
 
-        // A changed cart needs a fresh order preview.
         pendingConfirmationId = null;
         pendingOverBudgetConfirmation = false;
 
         addMessage(
-            `${dish.name} added to your cart!\nQuantity added: ${quantity}\n\n${data.message}`,
+            `${dish.name} added to your cart!\nQuantity added: ${quantity}\n\n${data.message || "Item added successfully."}`,
             "bot"
         );
 
@@ -438,7 +542,6 @@ async function viewCart() {
             return;
         }
 
-        // Ensure dish prices and names are available.
         await loadAllDishes();
 
         let total = 0;
@@ -503,7 +606,6 @@ async function previewOrder(confirmOverBudget = false) {
             true
         );
 
-        // The backend requires explicit confirmation above ₹2,000.
         if (data.confirmation_required) {
             pendingOverBudgetConfirmation = true;
 
@@ -698,6 +800,53 @@ async function getBotResponse(message) {
 
     const text = message.toLowerCase().trim();
 
+    // Show food preferences.
+    if (
+        text === "show my preferences" ||
+        text === "my preferences" ||
+        text === "preferences"
+    ) {
+        showPreferences();
+        return;
+    }
+
+    // Change diet.
+    const dietMatch = text.match(
+        /^(?:set\s+)?diet\s+(veg|nonveg|jain|eggetarian)$/
+    );
+
+    if (dietMatch) {
+        await changeDiet(dietMatch[1]);
+        return;
+    }
+
+    // Set allergens.
+    if (text.startsWith("set allergens ")) {
+        const allergenText = message.substring(
+            message.toLowerCase().indexOf("set allergens ") + 14
+        );
+
+        if (!allergenText.trim()) {
+            addMessage(
+                "Please enter allergens separated by commas. Example: Set allergens peanut, soy",
+                "bot"
+            );
+            return;
+        }
+
+        await changeAllergens(allergenText);
+        return;
+    }
+
+    // Clear allergens.
+    if (
+        text === "clear allergens" ||
+        text === "remove allergens"
+    ) {
+        await changeAllergens("");
+        return;
+    }
+
     // Cancel a pending confirmation.
     if (["no", "nope", "cancel"].includes(text)) {
         if (pendingConfirmationId || pendingOverBudgetConfirmation) {
@@ -752,13 +901,11 @@ async function getBotResponse(message) {
     if (
         ["yes", "yes place my order", "confirm", "confirm order", "approve"].includes(text)
     ) {
-        // First YES for an order above ₹2,000.
         if (pendingOverBudgetConfirmation) {
             await previewOrder(true);
             return;
         }
 
-        // YES after receiving the actual confirmation ID.
         if (pendingConfirmationId) {
             await placeOrder();
         } else {
@@ -775,11 +922,19 @@ async function getBotResponse(message) {
     const detectedCity = detectCity(text);
 
     if (detectedCity && detectedCity !== selectedCity) {
+        const previousCity = selectedCity;
         selectedCity = detectedCity;
 
         const tokenCreated = await createUserToken(true);
 
-        if (!tokenCreated) return;
+        if (!tokenCreated) {
+            selectedCity = previousCity;
+            addMessage(
+                "Unable to change city. Your previous city remains selected.",
+                "bot"
+            );
+            return;
+        }
 
         allDishes = [];
         selectedRestaurant = null;
@@ -787,7 +942,7 @@ async function getBotResponse(message) {
         pendingOverBudgetConfirmation = false;
 
         addMessage(
-            `Your demo session is now set to ${selectedCity}. This is a new session, so the previous session's cart is not transferred.`,
+            `Your demo session is now set to ${selectedCity}.\nDiet: ${selectedDiet}\nAllergens: ${selectedAllergens.length ? selectedAllergens.join(", ") : "None"}\n\nThis is a new session, so the previous session's cart is not transferred.`,
             "bot"
         );
 
@@ -879,7 +1034,7 @@ async function getBotResponse(message) {
     // Greeting.
     if (["hi", "hello", "hey"].includes(text)) {
         addMessage(
-            "Hello! Welcome to Twiggy Genie.\n\nYou can:\n\nFind restaurants\nExplore restaurant menus\nSearch vegetarian dishes\nAdd dishes to your cart\nPreview and place orders\nTrack and simulate orders\nCancel eligible orders",
+            "Hello! Welcome to Twiggy Genie.\n\nYou can:\n\nFind restaurants\nExplore restaurant menus\nSearch vegetarian dishes\nSet diet veg/nonveg/jain/eggetarian\nSet allergens peanut, soy\nShow my preferences\nAdd dishes to your cart\nPreview and place orders\nTrack and simulate orders\nCancel eligible orders",
             "bot"
         );
         return;
@@ -887,7 +1042,7 @@ async function getBotResponse(message) {
 
     // Help.
     addMessage(
-        "Here are some commands you can try:\n\nFind restaurants in Bengaluru\nShow vegetarian food\nShow all dishes\nR001\nAdd D0001 quantity 2\nView my cart\nPreview my order\nYES\nTrack ORD-12345678\nSimulate ORD-12345678\nCancel ORD-12345678",
+        "Here are some commands you can try:\n\nFind restaurants in Bengaluru\nSet diet veg\nSet diet nonveg\nSet diet jain\nSet diet eggetarian\nSet allergens peanut, soy\nClear allergens\nShow my preferences\nShow vegetarian food\nShow all dishes\nR001\nAdd D0001 quantity 2\nView my cart\nPreview my order\nYES\nTrack ORD-12345678\nSimulate ORD-12345678\nCancel ORD-12345678",
         "bot"
     );
 }
@@ -956,7 +1111,7 @@ newChatButton.addEventListener("click", () => {
     pendingOverBudgetConfirmation = false;
 
     addMessage(
-        "New chat started! Your existing cart remains saved in this session.",
+        "New chat started! Your existing cart and food preferences remain saved in this session.",
         "bot"
     );
 });

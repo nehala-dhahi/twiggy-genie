@@ -4,13 +4,13 @@
     "average_api_requests_per_test": 0.96,
     "guardrail_checks": 6,
     "constraint_violations": 0,
-    "average_request_latency_seconds": 0.0294,
+    "average_request_latency_seconds": 0.0309,
     "estimated_cost_usd": 0.0,
     "cost_note": "Local API-only tests; excludes development and infrastructure costs.",
     "passed": 25,
     "failed": 0,
     "success_rate": 100.0,
-    "average_latency_seconds": 0.0251,
+    "average_latency_seconds": 0.0262,
     "results": [
         {
             "test": "API root",
